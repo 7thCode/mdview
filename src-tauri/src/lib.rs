@@ -10,6 +10,18 @@ const RECENT_PREFIX: &str = "recent:";
 
 struct RecentFiles(Mutex<Vec<String>>);
 
+/// OS から開くよう渡されたが、まだフロントが受け取っていないファイルパス。
+/// フロントの準備前に届いても取りこぼさないよう、ここを正とし `open-file` イベントは通知だけにする。
+struct PendingOpen(Mutex<Vec<String>>);
+
+fn queue_open(app: &AppHandle, paths: Vec<String>) {
+    if paths.is_empty() {
+        return;
+    }
+    app.state::<PendingOpen>().0.lock().unwrap().extend(paths);
+    let _ = app.emit("open-file", ());
+}
+
 fn recent_store_path(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|dir| dir.join("recent.json"))
 }
@@ -167,18 +179,40 @@ fn add_recent(app: AppHandle, state: State<RecentFiles>, path: String) -> Result
     refresh_menu(&app, &snapshot).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn take_pending_open(state: State<PendingOpen>) -> Vec<String> {
+    std::mem::take(&mut *state.0.lock().unwrap())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(RecentFiles(Mutex::new(Vec::new())))
-        .invoke_handler(tauri::generate_handler![read_file, write_file, add_recent, print_page])
+        .manage(PendingOpen(Mutex::new(Vec::new())))
+        .invoke_handler(tauri::generate_handler![
+            read_file,
+            write_file,
+            add_recent,
+            print_page,
+            take_pending_open
+        ])
         .setup(|app| {
             let handle = app.handle();
             let recent = load_recent(handle);
             *app.state::<RecentFiles>().0.lock().unwrap() = recent.clone();
             refresh_menu(handle, &recent)?;
+
+            // Windows/Linux ではファイル関連付けからの起動時、パスが起動引数で渡される
+            #[cfg(not(target_os = "macos"))]
+            {
+                let paths = std::env::args()
+                    .skip(1)
+                    .filter(|arg| PathBuf::from(arg).is_file())
+                    .collect();
+                queue_open(handle, paths);
+            }
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -192,6 +226,20 @@ pub fn run() {
                 let _ = app.emit("menu", id);
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            // macOS では Dock / Finder からのファイルオープンが Apple Event として届く
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = event {
+                let paths = urls
+                    .into_iter()
+                    .filter_map(|url| url.to_file_path().ok())
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .collect();
+                queue_open(app, paths);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }
