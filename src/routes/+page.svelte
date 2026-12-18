@@ -68,11 +68,23 @@
     }
   }
 
+  // OS(アプリアイコンへのドロップ・関連付け起動)から渡されたファイルを取り出して開く。
+  // 単一ドキュメントのため先頭の 1 件だけ開く
+  async function openPendingFiles() {
+    const paths = await invoke<string[]>('take_pending_open');
+    if (paths.length > 0) await doc.openPath(paths[0]);
+  }
+
   onMount(() => {
     const cleanups: Array<() => void> = [];
     const track = (pending: Promise<() => void>) => void pending.then((off) => cleanups.push(off));
 
     track(listen<string>('menu', (event) => void handleMenu(event.payload)));
+
+    // リスナー登録前に届いた分も取りこぼさないよう、登録後に一度取り出す
+    const openFileListener = listen('open-file', () => void openPendingFiles());
+    track(openFileListener);
+    void openFileListener.then(openPendingFiles);
 
     track(
       appWindow.onCloseRequested(async (event) => {
