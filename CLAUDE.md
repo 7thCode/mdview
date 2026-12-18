@@ -10,10 +10,14 @@ npm install
 npm run tauri dev     # 開発起動(Vite は :1420)
 npm run tauri build   # パッケージ作成
 npm run check         # svelte-check による型チェック(コミット前に必ず通す)
-cargo check --manifest-path src-tauri/Cargo.toml   # Rust 側を変更したとき
+npm test              # Vitest によるフロントのユニットテスト(tests/*.test.ts)
+cargo test --manifest-path src-tauri/Cargo.toml    # Rust のテスト(要: 先に npm run build で build/ を作る)
 ```
 
-テストランナーは未導入。検証は `npm run check` と、実機での動作確認(`/verify` スキル)で行う。
+テストはロジック中心(Svelte コンポーネントの描画テストは無い)。フロントは `tests/` に置き、Tauri の API は `vi.mock` で置き換える。
+Rust は `src-tauri/src/lib.rs` の `#[cfg(test)] mod tests`。AppHandle に依存しない純粋関数を対象にする。
+PR と `main` への push で `.github/workflows/ci.yml` が型チェック・`npm test`・`cargo test` を実行する。
+UI や挙動の確認は実機で行う(`/verify` スキル)。
 
 ## 構成
 
