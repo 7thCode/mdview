@@ -45,6 +45,21 @@ fn save_recent(app: &AppHandle, files: &[String]) {
     }
 }
 
+/// 最近使ったファイルの先頭に path を置く。既にあれば先頭へ移し、MAX_RECENT 件を超えた古いものは捨てる。
+fn push_recent(files: &mut Vec<String>, path: String) {
+    files.retain(|existing| existing != &path);
+    files.insert(0, path);
+    files.truncate(MAX_RECENT);
+}
+
+/// メニューに出す表示名。ファイル名を取り出せないパスはそのまま使う。
+fn recent_label(path: &str) -> String {
+    PathBuf::from(path)
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_owned())
+}
+
 fn item(
     app: &AppHandle,
     id: &str,
@@ -67,10 +82,7 @@ fn build_recent_menu(app: &AppHandle, files: &[String]) -> tauri::Result<Submenu
         menu = menu.item(&empty);
     } else {
         for path in files {
-            let label = PathBuf::from(path)
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.clone());
+            let label = recent_label(path);
             let entry = item(app, &format!("{RECENT_PREFIX}{path}"), &label, None)?;
             menu = menu.item(&entry);
         }
@@ -161,6 +173,130 @@ fn write_file(path: String, content: String) -> Result<(), String> {
     fs::write(&path, content).map_err(|e| format!("{path}: {e}"))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// テストごとに専用の一時ディレクトリを作る(並列実行でぶつからないよう名前を分ける)
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mdview-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn path_string(path: PathBuf) -> String {
+        path.to_string_lossy().into_owned()
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn push_recent_adds_new_path_to_front() {
+        let mut files = strings(&["/a.md", "/b.md"]);
+
+        push_recent(&mut files, "/c.md".into());
+
+        assert_eq!(files, strings(&["/c.md", "/a.md", "/b.md"]));
+    }
+
+    #[test]
+    fn push_recent_moves_existing_path_to_front_without_duplicate() {
+        let mut files = strings(&["/a.md", "/b.md", "/c.md"]);
+
+        push_recent(&mut files, "/b.md".into());
+
+        assert_eq!(files, strings(&["/b.md", "/a.md", "/c.md"]));
+    }
+
+    #[test]
+    fn push_recent_keeps_only_newest_max_recent_entries() {
+        let mut files: Vec<String> = (0..MAX_RECENT).map(|i| format!("/{i}.md")).collect();
+
+        push_recent(&mut files, "/new.md".into());
+
+        assert_eq!(files.len(), MAX_RECENT);
+        assert_eq!(files[0], "/new.md");
+        assert_eq!(files[1], "/0.md");
+        assert!(!files.contains(&format!("/{}.md", MAX_RECENT - 1)));
+    }
+
+    #[test]
+    fn recent_label_uses_file_name() {
+        assert_eq!(recent_label("/notes/日記.md"), "日記.md");
+        assert_eq!(recent_label("plain.md"), "plain.md");
+    }
+
+    #[test]
+    fn recent_label_falls_back_to_path_without_file_name() {
+        assert_eq!(recent_label("/"), "/");
+        assert_eq!(recent_label(""), "");
+    }
+
+    #[test]
+    fn write_then_read_round_trips_text_unchanged() {
+        let dir = temp_dir("round-trip");
+        let path = path_string(dir.join("a.md"));
+        let text = "# 見出し\r\n本文\n";
+
+        write_file(path.clone(), text.into()).unwrap();
+
+        assert_eq!(read_file(path).unwrap(), text);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn write_file_overwrites_existing_file() {
+        let dir = temp_dir("overwrite");
+        let path = path_string(dir.join("a.md"));
+        fs::write(&path, "old content that is longer").unwrap();
+
+        write_file(path.clone(), "new".into()).unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn read_file_rejects_non_utf8() {
+        let dir = temp_dir("non-utf8");
+        let path = path_string(dir.join("sjis.md"));
+        // Shift_JIS の「あ」
+        fs::write(&path, [0x82, 0xA0]).unwrap();
+
+        let error = read_file(path.clone()).unwrap_err();
+
+        assert!(error.starts_with(&path));
+        assert!(error.contains("UTF-8"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn read_file_reports_missing_path() {
+        let dir = temp_dir("missing");
+        let path = path_string(dir.join("missing.md"));
+
+        let error = read_file(path.clone()).unwrap_err();
+
+        assert!(error.starts_with(&path));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn write_file_fails_when_directory_does_not_exist() {
+        let dir = temp_dir("no-dir");
+        let path = path_string(dir.join("nested").join("a.md"));
+
+        let error = write_file(path.clone(), "x".into()).unwrap_err();
+
+        assert!(error.starts_with(&path));
+        assert!(!dir.join("nested").exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
 #[tauri::command]
 fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
     window.print().map_err(|e| e.to_string())
@@ -170,9 +306,7 @@ fn print_page(window: tauri::WebviewWindow) -> Result<(), String> {
 fn add_recent(app: AppHandle, state: State<RecentFiles>, path: String) -> Result<(), String> {
     let snapshot = {
         let mut files = state.0.lock().map_err(|e| e.to_string())?;
-        files.retain(|existing| existing != &path);
-        files.insert(0, path);
-        files.truncate(MAX_RECENT);
+        push_recent(&mut files, path);
         files.clone()
     };
     save_recent(&app, &snapshot);

@@ -1,18 +1,22 @@
 ---
 name: verify
-description: MDView の変更を検証する。型チェック・Rust ビルド確認・開発起動での動作確認チェックリスト。実装後、PR を出す前に使う。
+description: MDView の変更を検証する。型チェック・自動テスト・開発起動での動作確認チェックリスト。実装後、PR を出す前に使う。
 ---
 
 # MDView 変更の検証
 
-## 1. 静的チェック(必須)
+## 1. 静的チェックと自動テスト(必須)
 
 ```bash
 npm run check
-cargo check --manifest-path src-tauri/Cargo.toml   # src-tauri を変更した場合のみ
+npm test
+npm run build && cargo test --manifest-path src-tauri/Cargo.toml   # src-tauri を変更した場合
 ```
 
-エラーは握りつぶさず原因を直す。警告を増やさない。
+`cargo test` は `build/` が無いとコンパイルできないため、先に `npm run build` する。
+CI(`.github/workflows/ci.yml`)も同じ順で実行する。
+エラーは握りつぶさず原因を直す。警告を増やさない。テストを消したり skip したりして通さない。
+ロジックを変えたら、対応するテスト(`tests/*.test.ts` / `lib.rs` の `mod tests`)も追加・更新する。
 
 ## 2. 動作確認(UI / 挙動を変えた場合)
 
