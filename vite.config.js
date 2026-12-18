@@ -1,4 +1,4 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import { sveltekit } from "@sveltejs/kit/vite";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
@@ -7,6 +7,13 @@ const host = process.env.TAURI_DEV_HOST;
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [sveltekit()],
+
+  // テスト時は package.json の browser エントリを使う(Svelte の runes をクライアント版で動かすため)
+  resolve: process.env.VITEST ? { conditions: ["browser"] } : undefined,
+  test: {
+    include: ["tests/**/*.test.ts"],
+    environment: "jsdom",
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
