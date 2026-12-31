@@ -21,3 +21,9 @@ jobs:
       upload_to_release_tag: ${{ inputs.upload_to_release }}
     secrets:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # macOS の署名・公証(5 つすべて登録する)
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+      APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+      APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
